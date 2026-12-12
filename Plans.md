@@ -16,10 +16,10 @@
 
 ## 等上游
 
-- **gpui 升版**：GPU 的兩個問題（輸入後每幀重畫、Wayland 閒置空 commit）已在 `vendor/gpui`
-  修正。gpui 在 crates.io 何時發新版沒有時程，而且升版是一次移植
-  （平台層已拆成多個 crate），不是換版本號；升版後要重跑 `docs/e2e-checklist.md` 的 Wayland
-  閒置與出幀兩項。細節見 [`docs/comparison.md`](docs/comparison.md#gpu-問題的上游狀態)。
+- **Wayland 畫面停住**（[gpui#157](https://github.com/zed-industries/gpui/issues/157)）：gpui 0.3.0
+  閒置時整個停下出幀迴圈，上游有 KDE Wayland 上畫面停住、要動滑鼠或按鍵才恢復的未解決回報。
+  實機若遇到，退路是自己加回輪詢。細節見
+  [`docs/comparison.md`](docs/comparison.md#gpu-問題的上游狀態)。
 
 ## 任務列表
 

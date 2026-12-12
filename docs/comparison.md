@@ -39,11 +39,14 @@ PTT 語意、也是唯一的畫面模型，半字與雙色字在繪製時以 con
 | PSS 記憶體 | 45 MB | 313 MB |
 | RSS 記憶體 | 91 MB | 534 MB |
 | 行程數／執行緒數 | 1／28 | 3／77 |
-| 執行檔大小 | 16.9 MB | 25.1 MB |
+| 執行檔大小 | 27.7 MB | 25.1 MB |
 | AppImage 大小 | 7.7 MB | 89.2 MB |
 | release 編譯時間 | 2 分 52 秒 | 2 分 07 秒（不含 npm 安裝） |
 
 記憶體差距來自 WebKitGTK：舊版光 Web 行程就近 300 MB。
+
+GPUI 版只有執行檔大小是 gpui 0.3.0 的數字（0.2.2 時是 16.9 MB，多出來的主要是 wgpu renderer）；
+其餘各列是 0.2.2 時量的，升版後尚未重量。
 
 ### 下行管線吞吐量（離線，不含繪製）
 
@@ -87,20 +90,22 @@ PTT 語意、也是唯一的畫面模型，半字與雙色字在繪製時以 con
 | | 幀數 × 每幀 GPU 時間 | 1,495 × 4.6 ms | 40 × 2.7 ms |
 | 文章閱讀翻頁 20 下 | app 的 GPU 時間 | 6.38 秒（33%） | 0.10 秒（0.5%） |
 
-上表是未修改的 gpui 0.2.2 的數字。GPU 用量高出舊版這麼多，兩個原因都在 gpui 0.2.2 內部：
+上表與本節其餘數字都是 gpui 0.2.2 時量的；升到 0.3.0（renderer 由 blade 換成 wgpu）後尚未重量。
+GPU 用量高出舊版這麼多，兩個原因都在 gpui 0.2.2 內部：
 
 - **翻頁時**：gpui 在任何輸入（含滑鼠移動）後 1 秒內，每個 vsync 都把整個 scene 重畫一次。
   每幀成本只差不到 2 倍，差距來自幀數（約 1,500 對 40）。
 - **閒置時**：兩版都是每秒約 2 幀（游標閃爍），但 gpui 另有每個 vsync 一次的空 commit，
   讓合成器每幀都要處理，GPU 一直進不了省電狀態，KWin 的 CPU 也跟著偏高。
 
-兩項都已在 `vendor/gpui` 修正（見下節）。修正後在同一台機器重量（release build，KDE Wayland）：
+0.2.2 時期曾自行修改 gpui 修掉這兩項，在同一台機器量到的效果（release build，KDE Wayland）：
 
-| 情境 | 指標 | 未修改的 0.2.2 | `vendor/gpui` |
+| 情境 | 指標 | 未修改的 0.2.2 | 自行修正的 0.2.2 |
 |---|---|---|---|
 | 主選單閒置 | app 的 GPU 忙碌比例 | 1.4% | 1.4% |
 | | 整機 GPU 醒著的比例（括號內為同一次量測沒開 app 時） | 66%（10.6%） | 41%（42%） |
 | | `kwin_wayland` CPU（同上） | — | 9.4%（10.2%） |
+| | `wl_surface.commit` 次數／秒（debug build，登入畫面） | 74～75 | 4 |
 | 翻頁 | app 的 GPU 忙碌比例 | 33～35% | 1.7% |
 | | 每按一下多出的幀數 | 約 75 | 約 1 |
 | | 每幀 GPU 時間 | 4.6 ms | 4.5～4.8 ms |
@@ -116,68 +121,24 @@ PTT 語意、也是唯一的畫面模型，半字與雙色字在繪製時以 con
 
 ## GPU 問題的上游狀態
 
-上面兩個行為都是 gpui 0.2.2 本身的問題，上游 Zed 已在 main 分支修好，但 crates.io 最新版仍是
-0.2.2，修正還沒發版。**兩項都先自己修**：gpui 0.2.2 原始碼放在 `vendor/gpui`，
-`Cargo.toml` 以 `[patch.crates-io]` 指過去。
+目前用 crates.io 的 gpui 0.3.0 原版，不帶自己的修改。上面兩個行為上游都已修正，並包含在 0.3.0：
 
 | | 輸入後 1 秒內每幀都重送 | Wayland 閒置時每 vsync 空 commit |
 |---|---|---|
-| 0.2.2 程式位置 | `window.rs` 的 `on_request_frame` | `wayland/client.rs` 的 frame callback 循環 |
-| 上游修正 | [#45369](https://github.com/zed-industries/zed/pull/45369)：只有 100 ms 內達 6 次的高頻輸入才保持出幀 | [#60690](https://github.com/zed-industries/zed/pull/60690)：沒東西要畫就停下迴圈 |
-| 對應量測 | 翻頁約 1,500 幀、app GPU 33～35% | 閒置時整機 GPU 醒著 66% |
-| 改動規模 | +59 −11，只動 `window.rs`，可直接套到 0.2.2 | +465 −62、8 個檔案，建立在之後的重構上 |
+| 上游修正 | [#45369](https://github.com/zed-industries/zed/pull/45369)：只有 100 ms 內達 6 次的高頻輸入才保持出幀 | [#60690](https://github.com/zed-industries/zed/pull/60690)：沒東西要畫就停下迴圈，畫面變髒時再喚醒 |
+| 0.2.2 的症狀 | 翻頁約 1,500 幀、app GPU 33～35% | 閒置時整機 GPU 醒著 66% |
 
-### vendor/gpui 的修正：閒置時不送空 commit
+**尚未排除的風險：畫面停住。** #60690 讓出幀迴圈完全停下、靠「畫面變髒」事件喚醒，上游有未解決的
+[gpui#157](https://github.com/zed-industries/gpui/issues/157)（KDE Wayland 上畫面停住，要動滑鼠或
+按鍵才恢復）。PTT 的畫面更新來自網路資料而不是輸入，這正是本專案最怕的症狀。0.2.2 時期自己的
+Wayland 修正因此沒有照搬 #60690，而是「沒東西要 commit 就不送，改由 16 ms 的 timer 檢查畫面是否
+變髒」：輪詢沒有「喚醒漏接」這種失敗模式，代價是閒置時每秒醒來約 60 次。0.3.0 實機若出現這個
+症狀，退路是把輪詢加回去（要 patch `gpui_platform_linux`）。
 
-改動只在 `platform/linux/wayland/` 的 `window.rs` 與 `client.rs`，以 `PTT-PATCH` 標記：
-
-- 這一幀有畫東西（或 ack 了 configure）才 commit，照舊由合成器的 frame callback 驅動下一幀。
-- 沒有東西要 commit 時不送，frame callback 請求留著；改由 16 ms 的 timer 檢查畫面是否變髒，
-  髒了就畫並 commit，請求隨之送出，回到 frame callback 驅動。
-
-沒有照搬 #60690：它讓迴圈完全停下、靠「畫面變髒」事件喚醒，移植到 0.2.2 等於重寫出幀迴圈，
-而且上游還有未解決的 [#64499](https://github.com/zed-industries/zed/issues/64499)（KDE Wayland 上
-畫面停住，要動滑鼠或按鍵才恢復）。PTT 的畫面更新來自網路資料而不是輸入，這正是本專案最怕的症狀。
-輪詢沒有「喚醒漏接」這種失敗模式，做法也與 gpui 自己的 X11 後端相同；代價是閒置時 app 每秒醒來
-約 60 次做一次檢查。
-
-修正前後在 KDE Wayland（75 Hz）登入畫面閒置 20 秒的量測（debug build，各兩次）：
-
-| | 未修改的 0.2.2 | `vendor/gpui` | 沒開 app |
-|---|---|---|---|
-| `wl_surface.commit` 次數／秒 | 74～75 | 4 | — |
-| 合成器回覆的 frame callback／秒 | 72～73 | 2 | — |
-| `kwin_wayland` CPU | 14.5～15.9% | 3.6～5.0% | 3.4% |
-
-剩下的每秒 2 幀是游標閃爍。
-
-`vendor/gpui` 是 crates.io 的 0.2.2 去掉 examples、docs、tests（3.2 MB）。除了這一節的 Wayland
-修正與下一節的出幀修正，另有兩處讓它在之後的 Rust 仍能編譯的小修改，同樣以 `PTT-PATCH` 標記：
-
-- `src/taffy.rs`：浮點字面值明寫 `f32`，不再靠 `float_literal_f32_fallback` 退回。
-- `Cargo.toml`：`stacksafe` 由 0.1 升到 1.x，拿掉會觸發 future-incompat lint 的
-  `proc-macro-error2`（少兩個編譯單元，執行期行為相同）。
-
-**`vendor/gpui` 不是短期措施。** 上游 main 的版本號仍是 0.2.2，但平台層已拆成 `gpui_platform`
-等多個 crate、進入點也改了，而且這些 crate 目前都設成不發布，crates.io 何時有新版沒有時程。
-就算發了，升版也是一次移植而不是換版本號。**移植完成後，連同 `[patch.crates-io]` 整段移除，
-並重量一次。**
-
-### vendor/gpui 的修正：輸入後不再每幀重畫
-
-照搬上游 #45369，改動只在 `src/window.rs`，以 `PTT-PATCH` 標記：
-
-- 原本任何輸入（含滑鼠移動）後 1 秒內每個 vsync 都重送畫面，用意是避免可變更新率的螢幕降頻。
-- 改成只計「會弄髒畫面的輸入」，而且要 100 ms 內達 6 次（相當於每秒 60 次）才保持出幀 1 秒。
-  按鍵翻頁與鍵盤連發都到不了這個頻率，畫面只在內容真的變了才重畫；快速移動滑鼠掃過連結
-  這類高頻又會改畫面的操作仍會啟動。
-
-直接改用上游 main 不划算：gpui 已拆成多個 crate、renderer 換成 wgpu，API 變動很大。
-
-app 自己的部分維持現狀：閒置時那 1.4% 是 `view.rs` 的 500 ms tick，同時負責閃爍字、游標閃爍與
+app 自己的部分維持現狀：閒置時的 GPU 用量來自 `view.rs` 的 500 ms tick，同時負責閃爍字、游標閃爍與
 自動登入逾時檢查，視窗失焦且畫面上沒有閃爍字時會停止。舊版同樣每秒 2 幀，差別在 gpui 沒有局部重畫。
-改它最多只省這 1.4%。空 commit 拿掉後，游標閃爍會變成閒置時主要的 GPU 來源，重量後再評估
-「停手數秒後停止閃爍」或「PTT 關掉游標且沒有閃爍字時不重畫」。
+游標閃爍是閒置時主要的 GPU 來源，重量後再評估「停手數秒後停止閃爍」或「PTT 關掉游標且沒有
+閃爍字時不重畫」。
 
 ## 優缺點
 
@@ -193,8 +154,8 @@ GPUI 版的缺點與風險：
 - **GPU 用量遠高於舊版**（見上節）。
 - **只有 Linux**；macOS 與 Windows 未建置測試，舊版靠 Tauri 三平台都走過。
 - **編譯成本高**：gpui 依賴龐大，第一次編譯數分鐘，`target/` 數 GB。
-- **Linux 建置門檻**：只走 Vulkan，無 OpenGL 或軟體後備；需要多個 `-dev` 套件。
-- **gpui 0.2 API 不穩定**，升版可能要改程式；文件稀薄，很多用法要讀 Zed 原始碼。
+- **Linux 建置門檻**：只驗證過 Vulkan（wgpu renderer 另列了 OpenGL 後端，未實測）；需要多個 `-dev` 套件。
+- **gpui 還沒到 1.0，API 不穩定**，升版可能要改程式；文件稀薄，很多用法要讀 Zed 原始碼。
 - **字形垂直位置針對 Noto CJK 硬編碼**（`view.rs` 的 `center_ratio`），換字型要重調。
 - **PTT 若開始送新的終端控制序列，畫面會先壞**（見下節）。
 

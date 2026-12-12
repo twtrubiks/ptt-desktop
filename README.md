@@ -5,7 +5,7 @@
 # ptt-desktop
 
 [![CI](https://github.com/twtrubiks/ptt-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/twtrubiks/ptt-desktop/actions/workflows/ci.yml)
-[![GPUI](https://img.shields.io/badge/GPUI-0.2-0b7285.svg)](https://gpui.rs)
+[![GPUI](https://img.shields.io/badge/GPUI-0.3-0b7285.svg)](https://gpui.rs)
 [![Rust](https://img.shields.io/badge/Rust-dea584.svg)](https://www.rust-lang.org/)
 
 輕量的 PTT 桌面客戶端，以 [GPUI](https://gpui.rs)（Zed 的 GPU 加速 UI 框架）全 Rust 寫成。
@@ -135,11 +135,9 @@ chmod 600 ~/.config/ptt-desktop/config.json   # 密碼為明文，務必收緊�
 
 ## 已知限制
 
-- **GPU 用量比舊版高**：gpui 沒有局部重畫，每次更新都重畫整個畫面。使用的 UI 框架
-  gpui（0.2.2 版）另有兩個多耗 GPU 的行為（輸入後 1 秒內每幀重畫、Wayland 閒置時空 commit），
-  本專案已自行修正；詳見
+- **GPU 用量比舊版高**：gpui 沒有局部重畫，每次更新都重畫整個畫面。詳見
   [比較文件](docs/comparison.md#gpu-問題的上游狀態)
-- 只支援 Linux，需要可用的 Vulkan 驅動（沒有 OpenGL 或軟體繪製後備）
+- 只支援 Linux，需要可用的 Vulkan 驅動（gpui 的 wgpu renderer 另列了 OpenGL 後端，未實測）
 - 密碼以明文存於設定檔；手動建立的設定檔請自行 `chmod 600`
 - 被 80 欄硬換行切開的網址無法點擊
 - 圖片預覽下載上限一般圖 8 MB、GIF 20 MB；GIF 解碼後超過 128 MB 只顯示第一格

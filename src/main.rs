@@ -15,9 +15,7 @@ mod view;
 mod wcwidth;
 mod wcwidth_data;
 
-use gpui::{
-    px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
-};
+use gpui::{px, size, App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 
 use crate::view::PttView;
 
@@ -59,9 +57,9 @@ fn init_logging() {
 fn main() {
     init_logging();
     let loaded = config::load();
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1000.), px(640.)), cx);
-        cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -73,10 +71,17 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| PttView::new(loaded, window, cx)),
-        )
-        .expect("開啟視窗失敗");
+        );
+        // 視窗是非同步開的；開不起來（沒有可用的顯示伺服器或 GPU）就沒有東西可操作，記錄後結束
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                log::error!("開啟視窗失敗：{e:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         // 關閉前的正常斷線在 `PttView`（on_window_should_close）；走到這裡連線已經關好或放棄等待
-        cx.on_window_closed(|cx| cx.quit()).detach();
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
 }

@@ -30,7 +30,7 @@ use gpui::{
     ContentMask, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler,
     FocusHandle, Focusable, Font, FontFallbacks, Hsla, Image, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, RenderImage,
-    ScrollDelta, ScrollWheelEvent, SharedString, Size, Task, TextRun, UTF16Selection, Window,
+    ScrollDelta, ScrollEvent, SharedString, Size, Task, TextAlign, TextRun, UTF16Selection, Window,
     WindowTextSystem,
 };
 
@@ -223,7 +223,7 @@ impl PttView {
             ..gpui::font(config.font_family.clone())
         };
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         cx.observe_window_activation(window, |this, window, cx| {
             this.ensure_tick(window, cx);
             cx.notify();
@@ -874,7 +874,7 @@ impl PttView {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         if self.account_form.is_some() {
             return;
         }
@@ -905,7 +905,7 @@ impl PttView {
 
     /// 滾輪一格送一次 ↑／↓（PTT 不收滑鼠事件，只能翻成按鍵）。自動登入進行中不送：
     /// 滾輪容易誤觸，不該像按鍵那樣把登入打斷；未連線、等重連、關閉中、帳號設定對話框開著也不送
-    fn on_scroll_wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn on_scroll_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, _: &mut Context<Self>) {
         if self.account_form.is_some()
             || self.auto_login.is_some()
             || !self.connected
@@ -1146,7 +1146,7 @@ impl Render for PttView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_middle_up))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .on_scroll(cx.listener(Self::on_scroll_wheel))
             .child(
                 canvas(
                     move |_, _, _| {},
@@ -1553,7 +1553,14 @@ fn draw_glyph(
         let padding_top =
             (f32::from(line_h) - f32::from(line.ascent) - f32::from(line.descent)) / 2.0;
         let origin_y = baseline_y - (padding_top + f32::from(line.ascent));
-        let _ = line.paint(point(full.origin.x, px(origin_y)), line_h, window, cx);
+        let _ = line.paint(
+            point(full.origin.x, px(origin_y)),
+            line_h,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     });
 }
 

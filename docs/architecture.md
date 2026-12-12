@@ -112,7 +112,7 @@ frame 邊界；狀態列的使用者代號已遮蔽）。
 `Ctrl+Shift+S` 開啟，讓不想手寫 JSON 的人也能設定自動登入。只管帳號、密碼、`kickOtherLogins`
 三欄；字型、行高、快捷鍵仍只能改設定檔。
 
-- **不用輸入框元件**：gpui 0.2 沒有內建文字輸入元件，自己做一套或引入元件庫都違反輕量目標。
+- **不用輸入框元件**：gpui 沒有內建文字輸入元件，自己做一套或引入元件庫都違反輕量目標。
   帳密只有 ASCII，所以表單只收 ASCII、只能從尾端刪字，不需要游標移動與輸入法。
 - **畫在格子上**：表單輸出固定寬度的 ANSI 文字列，`view.rs` 餵進暫時的 `Grid` 取出格子，
   蓋到這一幀的格子副本上，不動 PTT 的網格。密碼只以 `*` 輸出。
@@ -168,4 +168,4 @@ PTT 短時間內重複登入會顯示「請勿頻繁登入」，所以：
 `build.rs` 是連結墊片：gpui 要不帶版號的 `libxkbcommon-x11.so`，Debian 把它放在
 `libxkbcommon-x11-dev`。沒裝時在 `$OUT_DIR` 建一個指向執行期 `.so.0` 的 symlink，裝了就什麼都不做。
 
-gpui 0.2.2 有兩個多耗 GPU 的行為（輸入後每幀重畫、Wayland 閒置空 commit），都已在 `vendor/gpui` 修正，見 [`comparison.md`](comparison.md#gpu-問題的上游狀態)。
+gpui 用 crates.io 的 0.3.0 原版；開視窗的進入點在 `gpui_platform`（平台層與 wgpu renderer）。Wayland 閒置時出幀迴圈會整個停下，相關的上游風險見 [`comparison.md`](comparison.md#gpu-問題的上游狀態)。
