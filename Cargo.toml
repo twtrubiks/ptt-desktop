@@ -10,7 +10,7 @@ license = "GPL-3.0-only"
 gpui = "0.3.0"
 # gpui 0.3 把平台層拆出去，開視窗的進入點在這裡；只開 Linux 用得到的兩個後端
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
-tungstenite = { version = "0.28", default-features = false, features = ["native-tls", "handshake"] }
+tungstenite = { version = "0.30", default-features = false, features = ["native-tls", "handshake"] }
 native-tls = "0.2"
 encoding_rs = "0.8"
 serde = { version = "1", features = ["derive"] }
