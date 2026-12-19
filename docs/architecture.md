@@ -95,9 +95,17 @@ PTT 的畫面是「一欄一 byte」的網格，寬字佔兩欄但兩欄各自�
 
 盤點序列不能只看一份錄檔：反方向的操作（往上捲頁）可能走另一條文法。
 
-測試 fixture 在 `tests/fixtures/`：`welcome-big5.bin`（歡迎畫面）與 `mainmenu-utf8.bin`
-（主功能表實錄，格式為 magic `PTTREC1\n` + 重複的 `[u32 BE 長度][chunk]`，chunk 邊界即 WebSocket
-frame 邊界；狀態列的使用者代號已遮蔽）。
+測試 fixture 在 `tests/fixtures/`，分兩代，兩種雙色字寫法各有一組：
+
+| 檔案 | 內容 |
+|---|---|
+| `welcome-big5.bin` | 歡迎畫面，雙色字是 SGR 劈在字中間 |
+| `mainmenu-utf8.bin` | 主功能表（含動態看板），chunk 邊界即 WebSocket frame 邊界 |
+| `welcome-big5-sgr66.bin` | 歡迎畫面，雙色字是 SGR 66；截到代號回顯之前 |
+| `login-utf8.bin` | 密碼提示到主功能表（新版狀態列、無動態看板）。來源是 `PTT_DUMP` 的連續位元組，沒有 frame 邊界，chunk 切在同步更新起點 |
+
+`*-utf8.bin` 的格式為 magic `PTTREC1\n` + 重複的 `[u32 BE 長度][chunk]`；`welcome-*.bin` 是原始位元組。
+使用者代號與來源 IP 已遮蔽。
 
 ## 自動登入（`auto_login.rs`）
 

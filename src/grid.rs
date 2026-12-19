@@ -834,6 +834,8 @@ mod tests {
 
     const MAINMENU: &[u8] = include_bytes!("../tests/fixtures/mainmenu-utf8.bin");
     const WELCOME: &[u8] = include_bytes!("../tests/fixtures/welcome-big5.bin");
+    const WELCOME_SGR66: &[u8] = include_bytes!("../tests/fixtures/welcome-big5-sgr66.bin");
+    const LOGIN: &[u8] = include_bytes!("../tests/fixtures/login-utf8.bin");
 
     // ---- utf-8 模式：半字覆寫（第五根因核心）----
 
@@ -1311,6 +1313,61 @@ mod tests {
         assert!(screen.contains("請輸入代號"), "{screen}");
         assert!(!screen.contains('\u{fffd}'));
         assert!(g.unknown_sequences.is_empty(), "{:?}", g.unknown_sequences);
+    }
+
+    /// 左右半屬性不同的寬字數
+    fn duotone_pairs(g: &Grid) -> usize {
+        (0..CELLS)
+            .filter(|&i| {
+                let c = g.cells()[i];
+                c.half == 1 && g.paired_at(i) && g.cells()[i + 1].attr != c.attr
+            })
+            .count()
+    }
+
+    #[test]
+    fn welcome_sgr66_fixture_decodes_with_duotone() {
+        let mut g = Grid::new();
+        g.feed(WELCOME_SGR66);
+        let screen: String = (0..ROWS).map(|r| g.row_text(r)).collect();
+        assert!(screen.contains("請輸入代號"), "{screen}");
+        assert!(!screen.contains('\u{fffd}'));
+        assert!(g.unknown_sequences.is_empty(), "{:?}", g.unknown_sequences);
+        // 進站畫面的雙色字全由 SGR 66 表示：錄檔裡有 102 個含 66 的 SGR，每個都該畫出一個
+        // 左右異色的字；少算代表鎖存沒作用到左半
+        assert_eq!(duotone_pairs(&g), 102);
+        // 沒有落單的 big5 byte
+        assert!(g.cells().iter().all(|c| c.byte == -1));
+    }
+
+    #[test]
+    fn login_fixture_replays_to_main_menu() {
+        let mut g = utf8_grid();
+        for c in fixture_chunks(LOGIN) {
+            g.feed(c);
+        }
+        assert!(g.row_text(0).contains("主功能表"));
+        assert!(g.row_text(0).contains("批踢踢實業坊"));
+        assert!(g.row_text(14).contains("> (C)lass"));
+        assert!(g.row_text(21).contains("(G)oodbye"));
+        assert!(g.row_text(23).contains("主選單"));
+        assert!(g.row_text(23).contains("| xxxxxxxxx |")); // fixture 已遮蔽
+        assert_eq!(g.cursor(), (14, 20));
+        assert!(g.unknown_sequences.is_empty(), "{:?}", g.unknown_sequences);
+    }
+
+    #[test]
+    fn login_fixture_split_anywhere_matches_whole_feed() {
+        let bytes: Vec<u8> = fixture_chunks(LOGIN).concat();
+        let mut whole = utf8_grid();
+        whole.feed(&bytes);
+        for cut in 1..bytes.len() {
+            let mut g = utf8_grid();
+            g.feed(&bytes[..cut]);
+            g.feed(&bytes[cut..]);
+            assert_eq!(g.cells(), whole.cells(), "cut at {cut}");
+            assert_eq!(g.cursor(), whole.cursor(), "cut at {cut}");
+        }
     }
 
     #[test]
