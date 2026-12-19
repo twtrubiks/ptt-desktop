@@ -1,4 +1,5 @@
-//! 按鍵轉譯：保留的本地鍵（Ctrl+R 重連、F11 全螢幕、Ctrl+Shift+C/V/S/Q）→ 設定檔快捷鍵 → 終端機按鍵編碼。
+//! 按鍵轉譯：保留的本地鍵（F11 全螢幕、Ctrl+Shift+C/V/S/Q/R）→ 設定檔快捷鍵 → 終端機按鍵編碼。
+//! 本地功能一律用 Ctrl+Shift，不佔用 PTT 的控制碼（Ctrl+R 是 PTT 的回水球）。
 //! 可列印字元**不在此處送出**：GPUI 在 keydown 未被攔下時會把 `key_char` 交給
 //! IME input handler（`replace_text_in_range`），中文輸入法的提交文字也走同一條路，
 //! 由 view 統一送出，才不會重複送。
@@ -23,6 +24,7 @@ impl Mods {
 pub enum KeyAction {
     /// 送出位元組
     Send(Vec<u8>),
+    /// Ctrl+Shift+R：手動重連
     Reconnect,
     ToggleFullscreen,
     /// Ctrl+Shift+C：複製選取文字
@@ -121,10 +123,6 @@ impl Hotkeys {
     /// `key`：GPUI keystroke 的 key；`key_char`：可列印字元（含 shift 後的結果）
     pub fn translate(&self, key: &str, key_char: Option<&str>, mods: Mods) -> KeyAction {
         let key = normalize(key);
-        // 保留本地鍵 Ctrl+R = 手動重連（不送給 PTT）
-        if mods.ctrl && !mods.alt && !mods.platform && key == "r" {
-            return KeyAction::Reconnect;
-        }
         // 保留本地鍵 F11 = 全螢幕切換，優先於設定檔快捷鍵
         if key == "f11" && !mods.any_non_shift() && !mods.shift {
             return KeyAction::ToggleFullscreen;
@@ -132,13 +130,14 @@ impl Hotkeys {
         if mods.any_non_shift() {
             if mods.ctrl && !mods.alt && !mods.platform {
                 // 終端機慣例：Ctrl+Shift+C/V 是本地複製貼上（Ctrl+C 仍送 0x03 給 PTT）；
-                // 帳號設定比照用 Ctrl+Shift，不佔用 PTT 的控制碼
+                // 帳號設定、結束、重連比照用 Ctrl+Shift，不佔用 PTT 的控制碼
                 if mods.shift {
                     match key.as_str() {
                         "c" => return KeyAction::Copy,
                         "v" => return KeyAction::Paste,
                         "s" => return KeyAction::AccountSettings,
                         "q" => return KeyAction::Quit,
+                        "r" => return KeyAction::Reconnect,
                         _ => {}
                     }
                 }
@@ -166,6 +165,10 @@ impl Hotkeys {
             if let Some(seq) = hit {
                 return KeyAction::Send(seq.as_bytes().to_vec());
             }
+        }
+        // Shift+Tab：PTT 認 `ESC [ Z`（表單回上一欄、閱讀時往左捲），不能當成一般 Tab 送
+        if mods.shift && key == "tab" {
+            return KeyAction::Send(b"\x1b[Z".to_vec());
         }
         if let Some(bytes) = special_key_bytes(&key) {
             return KeyAction::Send(bytes.to_vec());
@@ -212,9 +215,37 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_r_reconnects() {
-        let h = hk(&[]);
-        assert_eq!(h.translate("r", None, CTRL), KeyAction::Reconnect);
+    fn ctrl_shift_r_reconnects_even_if_configured() {
+        let h = hk(&[("r", "x")]);
+        let cs = Mods {
+            ctrl: true,
+            shift: true,
+            ..NONE
+        };
+        assert_eq!(h.translate("r", None, cs), KeyAction::Reconnect);
+        assert_eq!(h.translate("R", Some("R"), cs), KeyAction::Reconnect);
+        // 沒按 Shift 是送給 PTT 的 Ctrl+R（回水球）；加了 Alt 不算
+        assert_eq!(h.translate("r", None, CTRL), KeyAction::Send(vec![0x12]));
+        let cas = Mods { alt: true, ..cs };
+        assert_eq!(h.translate("r", None, cas), KeyAction::Pass);
+    }
+
+    #[test]
+    fn shift_tab_sends_back_tab() {
+        let h = hk(&[("Tab", "x")]);
+        assert_eq!(
+            h.translate("tab", None, SHIFT),
+            KeyAction::Send(b"\x1b[Z".to_vec())
+        );
+        // 沒按 Shift 仍是一般 Tab（此處被設定檔快捷鍵接走）
+        assert_eq!(
+            h.translate("tab", None, NONE),
+            KeyAction::Send(b"x".to_vec())
+        );
+        assert_eq!(
+            hk(&[]).translate("tab", None, NONE),
+            KeyAction::Send(b"\t".to_vec())
+        );
     }
 
     #[test]

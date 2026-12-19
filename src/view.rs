@@ -6,7 +6,7 @@
 //! - 方塊／三角（U+2580–259F、◢◣◤◥）以幾何填滿整格，拼接處無縫
 //! - 閃爍字（SGR 5）與游標由 500ms tick 驅動；無閃爍字、視窗非作用中、無自動登入、
 //!   無提示訊息且沒在等舊連線關閉時 tick 停止
-//! - 重連（Ctrl+R／斷線後 Enter）經 `reconnect.rs` 節流：30 秒登入冷卻、線上時要按兩次，
+//! - 重連（Ctrl+Shift+R／斷線後 Enter）經 `reconnect.rs` 節流：30 秒登入冷卻、線上時要按兩次，
 //!   且等舊連線確定關閉才開新的；提示訊息浮在畫面底部，不寫進網格
 //! - 關視窗或按 Ctrl+Shift+Q 時連線還在就先正常關閉（等舊連線回報 Closed，最多 `CLOSE_WAIT`）才結束程式，
 //!   等待中再關一次視窗就直接結束
@@ -332,7 +332,7 @@ impl PttView {
         cx.notify();
     }
 
-    /// 使用者要求重連（Ctrl+R，或斷線後按 Enter）。被冷卻或確認擋下時只顯示提示，
+    /// 使用者要求重連（Ctrl+Shift+R，或斷線後按 Enter）。被冷卻或確認擋下時只顯示提示，
     /// 不排程、不自動連——時間到了仍要使用者自己再按
     fn request_reconnect(&mut self, cx: &mut Context<Self>) {
         if self.connecting || self.closing_since.is_some() {
@@ -346,7 +346,7 @@ impl PttView {
                 ceil_secs(left)
             )),
             Decision::NeedConfirm => self.show_notice(format!(
-                "{} 秒內再按一次 Ctrl+R 確認重連（目前的連線不會先登出）",
+                "{} 秒內再按一次 Ctrl+Shift+R 確認重連（目前的連線不會先登出）",
                 CONFIRM_WINDOW.as_secs()
             )),
             Decision::Go if online => self.begin_close(),
@@ -447,7 +447,7 @@ impl PttView {
         } else if self.awaiting_reconnect {
             "已儲存，按 Enter 連線即自動登入"
         } else {
-            "已儲存，下次連線起自動登入（Ctrl+R 重連）"
+            "已儲存，下次連線起自動登入（Ctrl+Shift+R 重連）"
         };
         self.show_notice(saved.to_string());
     }
