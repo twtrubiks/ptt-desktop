@@ -7,7 +7,8 @@
 //! - 每欄獨立持有窄字元或寬字元的左半／右半（含該欄自己的 SGR）
 //! - 覆寫只動被寫的欄，partner 欄降為孤兒半字（保留字形與左右半記號）
 //! - big5 模式一欄一 byte（lead 0x81–0xFE + trail），utf-8 模式一欄為整字之半；
-//!   SGR 可劈在字中間（左半取字首當下屬性、右半取字尾當下屬性）
+//!   SGR 可劈在字中間（左半取字首當下屬性、右半取字尾當下屬性）；
+//!   SGR 66 是同一件事的另一種寫法（下一欄用舊屬性、其後用新屬性）
 //! - 末列 LF／自動換行上捲、頂列 `ESC M` 下捲（兩個方向都要）
 //! - 行尾虛位（col=80）的 BS 為純減一（xterm 的 pending-wrap 語意分歧在此不存在）
 //! - 沒實作的序列記進 `unknown_sequences` 讓它亮紅燈，不要靜默忽略
@@ -76,6 +77,10 @@ enum EscState {
     Text,
     Esc,
     Csi,
+    /// OSC 字串（`ESC ]` 起，BEL 或 `ESC \` 止）
+    Osc,
+    /// OSC 內遇到 ESC，等著看是不是 `\`
+    OscEsc,
 }
 
 pub struct Grid {
@@ -95,6 +100,8 @@ pub struct Grid {
     u8_cp: u32,
     /// 字元第一個 byte 當下的屬性（左半用）
     u8_start_attr: u16,
+    /// SGR 66 鎖存的屬性：下一個寫入的欄（寬字左半）用它，用過或游標一動就作廢
+    half_attr: Option<u16>,
 
     // big5 lead byte 等待 trail 配對（SGR 不中斷、游標移動即失效）
     lead_idx: Option<usize>,
@@ -143,6 +150,7 @@ impl Grid {
             u8_have: 0,
             u8_cp: 0,
             u8_start_attr: 0,
+            half_attr: None,
             lead_idx: None,
             lead_byte: 0,
             saved: None,
@@ -184,6 +192,7 @@ impl Grid {
         self.u8_need = 0;
         self.u8_have = 0;
         self.u8_cp = 0;
+        self.half_attr = None;
         self.lead_idx = None;
     }
 
@@ -317,9 +326,17 @@ impl Grid {
         match self.esc {
             EscState::Esc => {
                 self.esc = EscState::Text;
+                if b != b'[' && b != b']' {
+                    self.half_attr = None;
+                }
                 match b {
                     b'[' => {
                         self.esc = EscState::Csi;
+                        self.csi.clear();
+                    }
+                    // OSC：PTT 閱讀文章時以 OSC 8 標超連結。csi 借來存「;」前的編號
+                    b']' => {
+                        self.esc = EscState::Osc;
                         self.csi.clear();
                     }
                     // RI：文章往上捲頁（ESC[24;1H ESC[J ESC[H ESC M）
@@ -330,7 +347,7 @@ impl Grid {
                     b'7' => self.save_cursor(),
                     b'8' => self.restore_cursor(),
                     // 其餘非 CSI 的 ESC 序列視為兩 byte 結束。注意：本狀態機不認得
-                    // OSC/DCS/APC 等字串序列；PTT 實錄不送，若出現會在此亮紅燈
+                    // DCS/APC 等字串序列；PTT 不送，若出現會在此亮紅燈
                     _ => self.note_unknown(seq_name("ESC", b)),
                 }
                 return;
@@ -350,7 +367,33 @@ impl Grid {
                 }
                 // 非法終止 byte：放回一般路徑
             }
+            EscState::Osc => {
+                match b {
+                    0x07 => self.end_osc(),
+                    0x1b => self.esc = EscState::OscEsc,
+                    // 編號只收到第一個「;」為止，其後（網址）整段丟掉
+                    b'0'..=b'9' if !self.csi.ends_with(';') && self.csi.len() < 8 => {
+                        self.csi.push(b as char);
+                    }
+                    _ if !self.csi.ends_with(';') => self.csi.push(';'),
+                    _ => {}
+                }
+                return;
+            }
+            EscState::OscEsc => {
+                self.end_osc();
+                if b == b'\\' {
+                    return;
+                }
+                // 沒收到 ST 就來了別的序列：字串到此為止，這個 byte 當作新 ESC 序列的第二 byte，
+                // 少了結尾的 OSC 才不會把後面的畫面一路吃掉
+                self.esc = EscState::Esc;
+                return self.step(b);
+            }
             EscState::Text => {}
+        }
+        if b < 0x20 && b != 0x1b {
+            self.half_attr = None;
         }
         match b {
             // UTF-8 累積與 big5 lead 都保留——SGR 可劈在字中間
@@ -405,7 +448,7 @@ impl Grid {
             return;
         }
         if b < 0x80 {
-            self.u8_start_attr = self.attr;
+            self.u8_start_attr = self.first_cell_attr();
             self.emit_char(u32::from(b));
             return;
         }
@@ -414,7 +457,7 @@ impl Grid {
             0xe0..=0xef => self.start_u8(u32::from(b & 0x0f), 3),
             0xf0..=0xf4 => self.start_u8(u32::from(b & 0x07), 4),
             _ => {
-                self.u8_start_attr = self.attr;
+                self.u8_start_attr = self.first_cell_attr();
                 self.emit_char(0xfffd); // 孤兒 continuation / 非法 starter
             }
         }
@@ -424,7 +467,22 @@ impl Grid {
         self.u8_cp = bits;
         self.u8_need = need;
         self.u8_have = 1;
-        self.u8_start_attr = self.attr; // 左半的屬性在字元起點取樣
+        self.u8_start_attr = self.first_cell_attr(); // 左半的屬性在字元起點取樣
+    }
+
+    /// 下一個寫入欄的屬性：有 SGR 66 鎖存就用它（只用一次），否則是目前屬性
+    fn first_cell_attr(&mut self) -> u16 {
+        self.half_attr.take().unwrap_or(self.attr)
+    }
+
+    fn end_osc(&mut self) {
+        self.esc = EscState::Text;
+        // OSC 8（超連結）已知且無事可做：網址偵測由 urls.rs 從畫面文字做
+        let id = self.csi.trim_end_matches(';');
+        if id != "8" {
+            let name = format!("OSC {id}");
+            self.note_unknown(name);
+        }
     }
 
     fn step_big5(&mut self, b: u8) {
@@ -451,8 +509,9 @@ impl Grid {
             }
         }
         self.lead_idx = None;
+        let attr = self.first_cell_attr();
         if b < 0x80 {
-            self.put_narrow(b as char, self.attr);
+            self.put_narrow(b as char, attr);
             return;
         }
         // 未配對的 big5 byte：byte 網格語意，先佔一欄；0x81-0xFE 掛起等 trail
@@ -462,7 +521,7 @@ impl Grid {
             glyph: '\0',
             half: 0,
             byte: i16::from(b),
-            attr: self.attr,
+            attr,
         };
         if b >= 0x81 {
             self.lead_idx = Some(i);
@@ -590,6 +649,9 @@ impl Grid {
         let params: Vec<Option<usize>> = self.csi.split(';').map(|s| s.parse().ok()).collect();
         let p0 = params.first().copied().flatten().unwrap_or(0);
         let n = p0.max(1);
+        if fin != b'm' {
+            self.half_attr = None;
+        }
         match fin {
             b'H' | b'f' => {
                 let p1 = params.get(1).copied().flatten().unwrap_or(0);
@@ -716,6 +778,8 @@ impl Grid {
                 39 => attr &= !(COLOR_MASK << FG_SHIFT),
                 40..=47 => attr = (attr & !(COLOR_MASK << BG_SHIFT)) | ((n - 40 + 1) << BG_SHIFT),
                 49 => attr &= !(COLOR_MASK << BG_SHIFT),
+                // 雙色字：鎖存「到此為止」的屬性給下一欄，同一序列後面的參數才是右半的顏色
+                66 => self.half_attr = Some(attr),
                 _ => {} // 38;5 等 PTT 不用，忽略
             }
         }
@@ -864,7 +928,110 @@ mod tests {
         assert!(g.unknown_sequences.is_empty());
     }
 
+    #[test]
+    fn sgr66_latches_old_attr_for_left_half_only() {
+        let mut g = utf8_grid();
+        feed(&mut g, "\x1b[31m\x1b[66;34m雨天");
+        assert!(g.paired_at(0) && g.paired_at(2));
+        assert_eq!((g.cell(0, 0).fg(), g.cell(0, 1).fg()), (1, 4));
+        // 鎖存只用一次：下一個字兩半都是新屬性
+        assert_eq!((g.cell(0, 2).fg(), g.cell(0, 3).fg()), (4, 4));
+        assert!(g.unknown_sequences.is_empty(), "{:?}", g.unknown_sequences);
+    }
+
+    #[test]
+    fn sgr66_latches_attr_before_later_params_in_same_sequence() {
+        let mut g = utf8_grid();
+        feed(&mut g, "\x1b[1;31m\x1b[66;0;32m雨");
+        assert_eq!((g.cell(0, 0).fg(), g.cell(0, 0).bold()), (1, true));
+        assert_eq!((g.cell(0, 1).fg(), g.cell(0, 1).bold()), (2, false));
+    }
+
+    #[test]
+    fn sgr66_latch_dropped_by_cursor_move_and_control_chars() {
+        for mv in ["\x1b[1;5H", "\r", "\n", "\x08", "\x1bM", "\x1b[C", "\x1b[K"] {
+            let mut g = utf8_grid();
+            feed(&mut g, "\x1b[2;3H\x1b[31m\x1b[66;34m");
+            feed(&mut g, mv);
+            feed(&mut g, "雨");
+            let (r, c) = g.cursor();
+            assert_eq!(
+                (g.cell(r, c - 2).fg(), g.cell(r, c - 1).fg()),
+                (4, 4),
+                "{mv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sgr66_survives_following_sgr_and_applies_to_narrow_char_once() {
+        let mut g = utf8_grid();
+        feed(&mut g, "\x1b[31m\x1b[66;34m\x1b[1mab");
+        assert_eq!((g.cell(0, 0).fg(), g.cell(0, 0).bold()), (1, false));
+        assert_eq!((g.cell(0, 1).fg(), g.cell(0, 1).bold()), (4, true));
+    }
+
+    #[test]
+    fn sgr66_in_big5_mode_colors_lead_column() {
+        let mut g = Grid::new();
+        let (b, _, _) = encoding_rs::BIG5.encode("雨");
+        g.feed(b"\x1b[31m\x1b[66;34m");
+        g.feed(&b);
+        assert!(g.paired_at(0));
+        assert_eq!((g.cell(0, 0).fg(), g.cell(0, 1).fg()), (1, 4));
+    }
+
+    // ---- OSC 字串 ----
+
+    #[test]
+    fn osc8_hyperlink_is_swallowed_with_either_terminator() {
+        for st in ["\x1b\\", "\x07"] {
+            let mut g = utf8_grid();
+            feed(
+                &mut g,
+                &format!("a\x1b]8;;https://example.com/a?b=1;2{st}link\x1b]8;;{st}z"),
+            );
+            assert_eq!(g.row_text(0).trim_end(), "alinkz", "{st:?}");
+            assert!(g.unknown_sequences.is_empty(), "{:?}", g.unknown_sequences);
+        }
+    }
+
+    #[test]
+    fn unterminated_osc_ends_at_next_escape_sequence() {
+        let mut g = utf8_grid();
+        feed(&mut g, "\x1b]8;;https://example.com\x1b[2;1H\x1b[31mok");
+        assert_eq!(g.row_text(0).trim_end(), "");
+        assert_eq!(g.row_text(1).trim_end(), "ok");
+        assert_eq!(g.cell(1, 0).fg(), 1);
+    }
+
+    #[test]
+    fn other_osc_is_swallowed_but_recorded() {
+        let mut g = utf8_grid();
+        feed(&mut g, "\x1b]0;title\x07x\x1b]52;c;AAAA\x1b\\y\x1b]\x07");
+        assert_eq!(g.row_text(0).trim_end(), "xy");
+        let got: Vec<&str> = g.unknown_sequences.iter().map(String::as_str).collect();
+        assert_eq!(got, vec!["OSC ", "OSC 0", "OSC 52"]);
+    }
+
     // ---- 跨 chunk 狀態機 ----
+
+    #[test]
+    fn osc_and_sgr66_split_anywhere_match_single_feed() {
+        let text = "\x1b[2;3H\x1b]8;;https://example.com/8;9\x1b\\雨\x1b]8;;\x1b\\\x1b[31m\x1b[66;1;34m天晴";
+        let bytes = text.as_bytes();
+        let mut whole = utf8_grid();
+        whole.feed(bytes);
+        assert_eq!((whole.cell(1, 4).fg(), whole.cell(1, 5).fg()), (1, 4));
+        for cut in 1..bytes.len() {
+            let mut g = utf8_grid();
+            g.feed(&bytes[..cut]);
+            g.feed(&bytes[cut..]);
+            assert_eq!(g.cells(), whole.cells(), "cut at {cut}");
+            assert_eq!(g.cursor(), whole.cursor());
+            assert!(g.unknown_sequences.is_empty(), "cut at {cut}");
+        }
+    }
 
     #[test]
     fn utf8_split_anywhere_matches_single_feed() {
