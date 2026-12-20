@@ -157,6 +157,10 @@ PTT_LOG=info cargo run    # 印內部 log（不含帳密與畫面內容）
 - [Harness 使用說明](docs/harness-guide.md)：本專案用 Claude Code 開發的固定流程
   （`/harness-plan` 規劃 → `/harness-work` 實作與審查 → `/harness-review` 獨立審查）
 
+## 其他平台
+
+- Android：[QuietPTT](https://github.com/twtrubiks/quietptt)，安靜、沒有廣告的 PTT 客戶端
+
 ## License
 
 [GPL-3.0](LICENSE)
