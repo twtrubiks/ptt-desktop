@@ -21,6 +21,10 @@ log = "0.4"
 # gpui 本來就間接依賴同一版 libc，不增加下載或編譯單元
 libc = "0.2"
 
+[profile.dev.package."*"]
+# 相依套件不帶除錯資訊：幾百個套件的除錯資訊讓 target/ 大了好幾 G。自己的程式照樣可以除錯
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
